@@ -1,0 +1,273 @@
+import React from 'react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { OrderItem } from '@/lib/types';
+import { Printer, Bluetooth, Check } from 'lucide-react';
+import { useState } from 'react';
+
+interface KitchenReceiptModalProps {
+    isOpen: boolean;
+    onClose: () => void;
+    items: OrderItem[];
+    orderType: string;
+    token?: string;
+    onComplete: () => void;
+    /** Map of itemId → prepared quantity (same source the KDS uses) */
+    preparedItems?: Record<string, number>;
+    hotelName: string;
+    hotelAddress: string;
+    printerPaperSize: '58mm' | '80mm';
+}
+
+const ESC = 0x1b;
+const GS = 0x1d;
+
+function textToBytes(text: string): number[] {
+    const bytes: number[] = [];
+    for (let i = 0; i < text.length; i++) {
+        bytes.push(text.charCodeAt(i));
+    }
+    return bytes;
+}
+
+export function buildKitchenReceiptBytes(
+    items: OrderItem[],
+    orderType: string,
+    token: string | undefined,
+    preparedItems: Record<string, number> | undefined,
+    hotelName: string = '',
+    hotelAddress: string = '',
+    printerPaperSize: '58mm' | '80mm' = '58mm'
+): Uint8Array {
+    const commands: number[] = [];
+    const date = new Date().toLocaleString();
+    const prep = preparedItems || {};
+    const is80mm = printerPaperSize === '80mm';
+    const hr = is80mm ? '-'.repeat(48) + '\n' : '-'.repeat(32) + '\n';
+
+    // Reset printer
+    commands.push(ESC, 0x40);
+
+    // Header
+    commands.push(ESC, 0x61, 0x01); // center
+    commands.push(ESC, 0x45, 0x01); // bold
+    commands.push(GS, 0x21, 0x11); // double width + height
+    commands.push(...textToBytes('** KOT **\n\n'));
+    commands.push(GS, 0x21, 0x00);
+    commands.push(ESC, 0x45, 0x00);
+
+    commands.push(...textToBytes(`${orderType.toUpperCase()} ${token ? `TOKEN: ${token}` : ''}\n`));
+    commands.push(...textToBytes(`${date}\n`));
+    commands.push(...textToBytes(hr));
+
+    // Left align for items
+    commands.push(ESC, 0x61, 0x00);
+
+    // Split items using preparedItems (same as KDS)
+    const newItems: { name: string; qty: number }[] = [];
+    const servedItems: { name: string; qty: number }[] = [];
+
+    items.forEach(item => {
+        const prepQty = Math.min(item.quantity, prep[item.id] || 0);
+        const newQty = item.quantity - prepQty;
+        if (newQty > 0) newItems.push({ name: item.name, qty: newQty });
+        if (prepQty > 0) servedItems.push({ name: item.name, qty: prepQty });
+    });
+
+    // ── NEW ITEMS (top of bill, big & bold) ──
+    if (newItems.length > 0) {
+        commands.push(ESC, 0x61, 0x01); // Center
+        commands.push(GS, 0x21, 0x01); // Double height
+        commands.push(...textToBytes('=== NEW ITEMS TO COOK ===\n\n'));
+        commands.push(GS, 0x21, 0x00);
+        commands.push(ESC, 0x61, 0x00); // Left
+
+        newItems.forEach(row => {
+            commands.push(ESC, 0x45, 0x01); // Bold
+            commands.push(GS, 0x21, 0x11); // Double W+H
+            commands.push(...textToBytes(`QTY: ${row.qty}  ${row.name.toUpperCase()}\n`));
+            commands.push(GS, 0x21, 0x00);
+            commands.push(ESC, 0x45, 0x00);
+            commands.push(...textToBytes('\n'));
+        });
+    }
+
+    // ── ALREADY SERVED (bottom, small) ──
+    if (servedItems.length > 0) {
+        commands.push(ESC, 0x61, 0x01); // Center
+        commands.push(...textToBytes(hr));
+        commands.push(...textToBytes('ALREADY SERVED (DO NOT COOK)\n'));
+        commands.push(...textToBytes(hr));
+        commands.push(ESC, 0x61, 0x00); // Left
+
+        servedItems.forEach(row => {
+            commands.push(...textToBytes(`[X] QTY: ${row.qty}  ${row.name.toUpperCase()}\n`));
+        });
+        commands.push(...textToBytes('\n'));
+    }
+
+    commands.push(...textToBytes(hr + '\n\n\n\n'));
+
+    // Cut paper
+    commands.push(GS, 0x56, 0x00);
+
+    return new Uint8Array(commands);
+}
+
+export default function KitchenReceiptModal({
+    isOpen,
+    onClose,
+    items,
+    orderType,
+    token,
+    onComplete,
+    preparedItems,
+    hotelName,
+    hotelAddress,
+    printerPaperSize
+}: KitchenReceiptModalProps) {
+    const [btStatus, setBtStatus] = useState<'idle' | 'connecting' | 'connected' | 'error'>('idle');
+    const [printerDevice, setPrinterDevice] = useState<BluetoothDevice | null>(null);
+    const hasBluetooth = typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+    const prep = preparedItems || {};
+
+    const connectPrinter = async () => {
+        if (!hasBluetooth) return;
+        setBtStatus('connecting');
+        try {
+            const device = await navigator.bluetooth.requestDevice({
+                filters: [{ services: ['000018f0-0000-1000-8000-00805f9b34fb'] }],
+                optionalServices: ['000018f0-0000-1000-8000-00805f9b34fb']
+            });
+            setPrinterDevice(device);
+            setBtStatus('connected');
+        } catch {
+            setBtStatus('error');
+        }
+    };
+
+    const handlePrint = async () => {
+        try {
+            if (btStatus === 'connected' && printerDevice) {
+                const server = await printerDevice.gatt?.connect();
+                const service = await server?.getPrimaryService('000018f0-0000-1000-8000-00805f9b34fb');
+                const characteristic = await service?.getCharacteristic('00002af1-0000-1000-8000-00805f9b34fb');
+
+                const bytes = buildKitchenReceiptBytes(items, orderType, token, prep, hotelName, hotelAddress, printerPaperSize);
+
+                const CHUNK_SIZE = 512;
+                for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
+                    const chunk = bytes.slice(i, i + CHUNK_SIZE);
+                    await characteristic?.writeValue(chunk);
+                }
+                // Keep connection alive — do NOT disconnect
+            }
+            onComplete();
+        } catch {
+            onComplete();
+        }
+    };
+
+    // ── Build rows using preparedItems (identical logic to KDS) ──
+    const newRows: { name: string; qty: number; id: string }[] = [];
+    const servedRows: { name: string; qty: number; id: string }[] = [];
+
+    items.forEach(item => {
+        const prepQty = Math.min(item.quantity, prep[item.id] || 0);
+        const newQty = item.quantity - prepQty;
+        if (prepQty > 0) servedRows.push({ name: item.name, qty: prepQty, id: `${item.id}-served` });
+        if (newQty > 0) newRows.push({ name: item.name, qty: newQty, id: `${item.id}-new` });
+    });
+
+    return (
+        <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+            <DialogContent className={`print-receipt w-full ${printerPaperSize === '80mm' ? 'max-w-[420px]' : 'max-w-[320px]'} bg-white text-black font-mono max-h-[95vh] border-none overflow-y-auto p-4 mx-auto rounded-none sm:rounded-lg`}>
+                {/* ── Receipt Header ── */}
+                <DialogHeader>
+                    <DialogTitle className="text-center font-bold text-xl sm:text-2xl border-b-2 border-dashed border-neutral-400 pb-2 sm:pb-3 mb-1 text-black">
+                        <div className="flex items-center justify-center gap-2 mb-1">
+                            <span className="text-black">** KOT **</span>
+                        </div>
+                        <div className="text-sm font-black mt-2 bg-neutral-100 py-1.5 rounded-md uppercase tracking-wider text-black">
+                            {orderType.replace(/_/g, ' ')}
+                            {token && ` • TOKEN: ${token}`}
+                        </div>
+                    </DialogTitle>
+                </DialogHeader>
+
+                <div className="flex flex-col items-center mb-3">
+                    <p className="text-[10px] sm:text-xs text-neutral-600">{new Date().toLocaleString()}</p>
+                </div>
+
+                <ScrollArea className="max-h-[50vh] mb-3">
+                    {/* ── NEW ITEMS SECTION ── */}
+                    {newRows.length > 0 && (
+                        <div className="mb-4">
+                            <div className="text-center text-xs font-black text-black border-y border-dashed border-neutral-400 py-1 mb-2 tracking-widest">
+                                🔥 NEW ITEMS TO COOK
+                            </div>
+                            <div className="flex justify-between text-xs font-bold border-b border-neutral-300 pb-1 text-black mb-1">
+                                <span>QTY</span>
+                                <span>ITEM</span>
+                            </div>
+                            {newRows.map((row) => (
+                                <div key={row.id} className="flex justify-between items-center text-sm sm:text-base py-1.5 border-b border-neutral-100 text-black">
+                                    <span className="font-black text-lg sm:text-xl min-w-[3rem] text-center">{row.qty}x</span>
+                                    <span className="uppercase font-bold flex-1 text-right tracking-tight">{row.name}</span>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
+                    {/* ── SERVED ITEMS SECTION ── */}
+                    {servedRows.length > 0 && (
+                        <div>
+                            <div className="text-center text-xs font-bold text-neutral-400 border-y border-dashed border-neutral-300 py-1 mb-2 tracking-widest">
+                                ALREADY SERVED (DO NOT COOK)
+                            </div>
+                            <div className="flex justify-between text-[10px] font-bold border-b border-neutral-200 pb-1 text-neutral-400 mb-1">
+                                <span>QTY</span>
+                                <span>ITEM</span>
+                            </div>
+                            {servedRows.map((row) => (
+                                <div key={row.id} className="flex justify-between items-center text-xs sm:text-sm py-1 border-b border-neutral-100 text-neutral-400 line-through decoration-neutral-400 decoration-2">
+                                    <span className="font-bold min-w-[3rem] text-center">{row.qty}x</span>
+                                    <span className="uppercase font-medium flex-1 text-right italic">{row.name}</span>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </ScrollArea>
+
+                {/* ── Footer ── */}
+
+                {/* ── Print Controls ── */}
+                <div className="space-y-2 print-hidden shrink-0">
+                    {hasBluetooth && (
+                        <Button
+                            variant="outline"
+                            className="w-full h-8 sm:h-10 text-xs sm:text-sm"
+                            onClick={connectPrinter}
+                            disabled={btStatus === 'connected'}
+                        >
+                            {btStatus === 'connected' ? (
+                                <><Check className="w-4 h-4 mr-2 text-emerald-500" /> Kitchen Printer Ready</>
+                            ) : btStatus === 'connecting' ? (
+                                <><div className="w-4 h-4 mr-2 border-2 border-slate-300 border-t-emerald-600 rounded-full animate-spin"></div> Connecting...</>
+                            ) : (
+                                <><Bluetooth className="w-4 h-4 mr-2 text-slate-400" /> Connect Kitchen Printer</>
+                            )}
+                        </Button>
+                    )}
+
+                    <Button onClick={handlePrint} className={`print-hidden w-full h-11 text-base font-black shadow-lg shadow-black/10 active:scale-[0.98] transition-all ${btStatus === 'connected' ? 'bg-black hover:bg-neutral-800' : 'bg-slate-800 hover:bg-slate-900'
+                        } text-white`}>
+                        <Printer className="w-5 h-5 mr-2" />
+                        {btStatus === 'connected' ? 'PRINT KOT' : 'SKIP & CONTINUE'}
+                    </Button>
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
+}
