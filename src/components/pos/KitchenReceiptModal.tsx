@@ -1,9 +1,9 @@
 import React from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { OrderItem } from '@/lib/types';
-import { Printer, Bluetooth, Check } from 'lucide-react';
+import { Printer, Bluetooth, Check, AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
 
 interface KitchenReceiptModalProps {
@@ -129,8 +129,14 @@ export default function KitchenReceiptModal({
 }: KitchenReceiptModalProps) {
     const [btStatus, setBtStatus] = useState<'idle' | 'connecting' | 'connected' | 'error'>('idle');
     const [printerDevice, setPrinterDevice] = useState<BluetoothDevice | null>(null);
+    const [isWarningOpen, setIsWarningOpen] = useState(false);
     const hasBluetooth = typeof navigator !== 'undefined' && 'bluetooth' in navigator;
     const prep = preparedItems || {};
+
+    const handleSkipWarningConfirm = () => {
+        setIsWarningOpen(false);
+        onComplete();
+    };
 
     const connectPrinter = async () => {
         if (!hasBluetooth) return;
@@ -162,9 +168,15 @@ export default function KitchenReceiptModal({
                     await characteristic?.writeValue(chunk);
                 }
                 // Keep connection alive — do NOT disconnect
+            } else {
+                if (orderType === 'takeaway' || orderType === 'delivery') {
+                    setIsWarningOpen(true);
+                    return;
+                }
             }
             onComplete();
-        } catch {
+        } catch (err) {
+            console.error(err);
             onComplete();
         }
     };
@@ -268,6 +280,39 @@ export default function KitchenReceiptModal({
                     </Button>
                 </div>
             </DialogContent>
+
+            {/* Nested Warning Dialog */}
+            <Dialog open={isWarningOpen} onOpenChange={setIsWarningOpen}>
+                <DialogContent className="sm:max-w-md w-[95vw] bg-white text-slate-800 border border-amber-200 shadow-xl shadow-amber-900/10">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center text-amber-600 text-lg">
+                            <AlertTriangle className="w-5 h-5 mr-2" />
+                            Kitchen Printer NOT Connected
+                        </DialogTitle>
+                        <DialogDescription asChild className="text-slate-600 pt-2 space-y-3">
+                            <div>
+                                <div className="font-medium text-slate-700">
+                                    Are you sure you want to <strong>skip KOT printing</strong> and complete the order?
+                                </div>
+                                <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
+                                    <ul className="list-disc pl-4 text-xs space-y-2 text-slate-500">
+                                        <li>If you need KOTs, click <strong>Cancel</strong> and connect the printer.</li>
+                                        <li>If you never use KOTs for takeaways, you can turn off <span className="font-semibold">KOT Printing</span> in Admin Settings to avoid this popup in the future.</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter className="mt-2 sm:gap-2 flex-col sm:flex-row gap-2">
+                        <Button variant="outline" className="w-full sm:w-auto" onClick={() => setIsWarningOpen(false)}>
+                            Cancel
+                        </Button>
+                        <Button className="w-full sm:w-auto bg-amber-500 hover:bg-amber-600 text-white font-bold" onClick={handleSkipWarningConfirm}>
+                            Skip and Complete Order
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </Dialog>
     );
 }

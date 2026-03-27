@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import DatabaseMonitor from "@/components/pos/DatabaseMonitor";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -47,6 +48,7 @@ export default function RootLayout({
             </p>
           </div>
         </footer>
+        <DatabaseMonitor />
       </body>
     </html>
   );

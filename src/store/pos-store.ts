@@ -191,6 +191,7 @@ interface POSState {
     fetchOrdersFromSupabase: () => Promise<void>;
     fetchKitchenTicketsFromSupabase: () => Promise<void>;
     flushOfflineQueue: () => Promise<void>;
+    clearCompletedOrders: () => void;
 }
 
 // ─── Store ───────────────────────────────────────────────────────────────────
@@ -662,6 +663,10 @@ export const usePOSStore = create<POSState>()(
                 } catch (err) {
                     console.error('[Sync] Failed to fetch kitchen tickets:', err);
                 }
+            },
+
+            clearCompletedOrders: () => {
+                set({ completedOrders: [] });
             },
 
             flushOfflineQueue: async () => {
