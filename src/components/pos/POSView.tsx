@@ -200,105 +200,108 @@ export default function POSView() {
                     </Button>
                 </div>
 
-                {/* Order items */}
-                <div className="px-4 py-3 sm:px-3 sm:py-2 md:flex-1 md:min-h-0 md:overflow-y-auto">
-                    {activeOrderType === 'dine_in' && !activeTable ? (
-                        <div className="flex flex-col items-center justify-center text-slate-300 py-8 md:h-full md:py-0">
-                            <ShoppingCart className="w-10 h-10 sm:w-8 sm:h-8 opacity-30 mb-2" />
-                            <p className="text-sm sm:text-xs text-slate-500 font-medium">Select a Table</p>
-                            <p className="text-xs sm:text-[10px] text-slate-400 mt-1">to start taking an order</p>
-                        </div>
-                    ) : activeBill.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center text-slate-300 py-8 md:h-full md:py-0">
-                            <ShoppingCart className="w-10 h-10 sm:w-8 sm:h-8 opacity-30 mb-2" />
-                            <p className="text-sm sm:text-xs text-slate-400">No items added yet</p>
-                        </div>
-                    ) : (
-                        <div className="space-y-2 sm:space-y-1">
-                            {activeBill.map(item => (
-                                <div key={item.id} className="flex items-center gap-2 py-2 sm:py-1.5 border-b border-slate-100 last:border-0">
-                                    <div className="flex-1 min-w-0">
-                                        <p className="font-medium text-slate-700 text-sm sm:text-xs leading-tight truncate">{item.name}</p>
-                                        <p className="text-xs sm:text-[9px] text-slate-400">₹{Number(item.price).toFixed(2)} each</p>
+                {/* Scrollable middle area */}
+                <div className="md:flex-1 md:min-h-0 md:overflow-y-auto flex flex-col">
+                    {/* Order items */}
+                    <div className="px-4 py-3 sm:px-3 sm:py-2 flex-1">
+                        {activeOrderType === 'dine_in' && !activeTable ? (
+                            <div className="flex flex-col items-center justify-center text-slate-300 py-8 md:h-full md:py-0">
+                                <ShoppingCart className="w-10 h-10 sm:w-8 sm:h-8 opacity-30 mb-2" />
+                                <p className="text-sm sm:text-xs text-slate-500 font-medium">Select a Table</p>
+                                <p className="text-xs sm:text-[10px] text-slate-400 mt-1">to start taking an order</p>
+                            </div>
+                        ) : activeBill.length === 0 ? (
+                            <div className="flex flex-col items-center justify-center text-slate-300 py-8 md:h-full md:py-0">
+                                <ShoppingCart className="w-10 h-10 sm:w-8 sm:h-8 opacity-30 mb-2" />
+                                <p className="text-sm sm:text-xs text-slate-400">No items added yet</p>
+                            </div>
+                        ) : (
+                            <div className="space-y-2 sm:space-y-1">
+                                {activeBill.map(item => (
+                                    <div key={item.id} className="flex items-center gap-2 py-2 sm:py-1.5 border-b border-slate-100 last:border-0">
+                                        <div className="flex-1 min-w-0">
+                                            <p className="font-medium text-slate-700 text-sm sm:text-xs leading-tight truncate">{item.name}</p>
+                                            <p className="text-xs sm:text-[9px] text-slate-400">₹{Number(item.price).toFixed(2)} each</p>
+                                        </div>
+                                        <div className="flex items-center bg-slate-50 rounded-lg border border-slate-200 shrink-0">
+                                            <Button variant="ghost" size="icon" className="h-7 w-7 sm:h-6 sm:w-6 rounded-l-lg hover:bg-slate-100" onClick={() => updateBillQuantity(item.id, item.quantity - 1)}>
+                                                <Minus className="w-3 h-3 sm:w-2.5 sm:h-2.5 text-slate-600" />
+                                            </Button>
+                                            <span className="text-sm sm:text-xs font-bold w-6 sm:w-5 text-center text-slate-800">{item.quantity}</span>
+                                            <Button variant="ghost" size="icon" className="h-7 w-7 sm:h-6 sm:w-6 rounded-r-lg hover:bg-slate-100" onClick={() => updateBillQuantity(item.id, item.quantity + 1)}>
+                                                <Plus className="w-3 h-3 sm:w-2.5 sm:h-2.5 text-slate-600" />
+                                            </Button>
+                                        </div>
+                                        <span className="font-semibold text-slate-800 text-sm sm:text-xs whitespace-nowrap w-16 text-right">₹{(item.price * item.quantity).toFixed(2)}</span>
                                     </div>
-                                    <div className="flex items-center bg-slate-50 rounded-lg border border-slate-200 shrink-0">
-                                        <Button variant="ghost" size="icon" className="h-7 w-7 sm:h-6 sm:w-6 rounded-l-lg hover:bg-slate-100" onClick={() => updateBillQuantity(item.id, item.quantity - 1)}>
-                                            <Minus className="w-3 h-3 sm:w-2.5 sm:h-2.5 text-slate-600" />
-                                        </Button>
-                                        <span className="text-sm sm:text-xs font-bold w-6 sm:w-5 text-center text-slate-800">{item.quantity}</span>
-                                        <Button variant="ghost" size="icon" className="h-7 w-7 sm:h-6 sm:w-6 rounded-r-lg hover:bg-slate-100" onClick={() => updateBillQuantity(item.id, item.quantity + 1)}>
-                                            <Plus className="w-3 h-3 sm:w-2.5 sm:h-2.5 text-slate-600" />
-                                        </Button>
-                                    </div>
-                                    <span className="font-semibold text-slate-800 text-sm sm:text-xs whitespace-nowrap w-16 text-right">₹{(item.price * item.quantity).toFixed(2)}</span>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
-
-                {/* Order Type */}
-                <div className="px-4 py-3 sm:px-3 sm:py-2 border-t border-slate-100 bg-white shrink-0 space-y-3 sm:space-y-2">
-                    <div>
-                        <span className="text-[10px] sm:text-[9px] font-semibold text-slate-500 uppercase tracking-wider block mb-1.5 sm:mb-1">Order Type</span>
-                        <div className="flex gap-2 sm:gap-1">
-                            {(['dine_in', 'takeaway', 'delivery'] as const).map(type => (
-                                <Button
-                                    key={type}
-                                    size="sm"
-                                    variant={activeOrderType === type ? 'default' : 'outline'}
-                                    onClick={() => setOrderType(type)}
-                                    className={`flex-1 h-9 sm:h-7 capitalize text-xs sm:text-[10px] px-2 rounded-lg sm:rounded-md ${activeOrderType === type ? 'bg-emerald-600 hover:bg-emerald-700 shadow-sm' : 'text-slate-600 border-slate-200'}`}
-                                >
-                                    {type === 'dine_in' ? 'Dine-In' : type === 'takeaway' ? 'Takeaway' : 'Delivery'}
-                                </Button>
-                            ))}
-                        </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
-                    {/* Table Selection (Only for Dine-In) */}
-                    {activeOrderType === 'dine_in' && (
+                    {/* Order Type */}
+                    <div className="px-4 py-3 sm:px-3 sm:py-2 border-t border-slate-100 bg-slate-50 shrink-0 space-y-3 sm:space-y-2 mt-auto">
                         <div>
-                            <span className="text-[10px] sm:text-[9px] font-semibold text-slate-500 uppercase tracking-wider block mb-1.5 sm:mb-1">Select Table</span>
-                            <div className="grid grid-cols-6 gap-1.5 sm:gap-1">
-                                {tables.map(t => {
-                                    const hasItems = tableBills[t] && tableBills[t].length > 0;
-                                    const isSelected = activeTable === t;
-                                    return (
-                                        <Button
-                                            key={t}
-                                            size="sm"
-                                            variant={isSelected ? 'default' : hasItems ? 'secondary' : 'outline'}
-                                            onClick={() => setActiveTable(t)}
-                                            className={`h-8 sm:h-7 px-0 text-[11px] sm:text-[10px] font-bold rounded-md ${
-                                                isSelected ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm' 
-                                                : hasItems ? 'bg-amber-100 text-amber-900 hover:bg-amber-200 border-amber-200 border'
-                                                : 'text-slate-600 border-slate-200 hover:bg-slate-50'
-                                            }`}
-                                        >
-                                            {t}
-                                        </Button>
-                                    );
-                                })}
+                            <span className="text-[10px] sm:text-[9px] font-semibold text-slate-500 uppercase tracking-wider block mb-1.5 sm:mb-1">Order Type</span>
+                            <div className="flex gap-2 sm:gap-1">
+                                {(['dine_in', 'takeaway', 'delivery'] as const).map(type => (
+                                    <Button
+                                        key={type}
+                                        size="sm"
+                                        variant={activeOrderType === type ? 'default' : 'outline'}
+                                        onClick={() => setOrderType(type)}
+                                        className={`flex-1 h-9 sm:h-7 capitalize text-xs sm:text-[10px] px-2 rounded-lg sm:rounded-md ${activeOrderType === type ? 'bg-emerald-600 hover:bg-emerald-700 shadow-sm' : 'text-slate-600 border-slate-200'}`}
+                                    >
+                                        {type === 'dine_in' ? 'Dine-In' : type === 'takeaway' ? 'Takeaway' : 'Delivery'}
+                                    </Button>
+                                ))}
                             </div>
                         </div>
-                    )}
 
-                    {/* Payment Method */}
-                    <div>
-                        <span className="text-[10px] sm:text-[9px] font-semibold text-slate-500 uppercase tracking-wider block mb-1.5 sm:mb-1">Payment Method</span>
-                        <div className="flex gap-2 sm:gap-1">
-                            {(['cash', 'split', 'upi'] as const).map(method => (
-                                <Button
-                                    key={method}
-                                    size="sm"
-                                    variant={activePaymentMethod === method ? 'default' : 'outline'}
-                                    onClick={() => setPaymentMethod(method)}
-                                    className={`flex-1 h-9 sm:h-7 uppercase text-xs sm:text-[10px] px-2 rounded-lg sm:rounded-md ${activePaymentMethod === method ? 'bg-emerald-600 hover:bg-emerald-700 shadow-sm' : 'text-slate-600 border-slate-200'}`}
-                                >
-                                    {method}
-                                </Button>
-                            ))}
+                        {/* Table Selection (Only for Dine-In) */}
+                        {activeOrderType === 'dine_in' && (
+                            <div>
+                                <span className="text-[10px] sm:text-[9px] font-semibold text-slate-500 uppercase tracking-wider block mb-1.5 sm:mb-1">Select Table</span>
+                                <div className="grid grid-cols-6 gap-1.5 sm:gap-1">
+                                    {tables.map(t => {
+                                        const hasItems = tableBills[t] && tableBills[t].length > 0;
+                                        const isSelected = activeTable === t;
+                                        return (
+                                            <Button
+                                                key={t}
+                                                size="sm"
+                                                variant={isSelected ? 'default' : hasItems ? 'secondary' : 'outline'}
+                                                onClick={() => setActiveTable(t)}
+                                                className={`h-8 sm:h-7 px-0 text-[11px] sm:text-[10px] font-bold rounded-md ${
+                                                    isSelected ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm' 
+                                                    : hasItems ? 'bg-amber-100 text-amber-900 hover:bg-amber-200 border-amber-200 border'
+                                                    : 'text-slate-600 border-slate-200 hover:bg-slate-50'
+                                                }`}
+                                            >
+                                                {t}
+                                            </Button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Payment Method */}
+                        <div>
+                            <span className="text-[10px] sm:text-[9px] font-semibold text-slate-500 uppercase tracking-wider block mb-1.5 sm:mb-1">Payment Method</span>
+                            <div className="flex gap-2 sm:gap-1">
+                                {(['cash', 'split', 'upi'] as const).map(method => (
+                                    <Button
+                                        key={method}
+                                        size="sm"
+                                        variant={activePaymentMethod === method ? 'default' : 'outline'}
+                                        onClick={() => setPaymentMethod(method)}
+                                        className={`flex-1 h-9 sm:h-7 uppercase text-xs sm:text-[10px] px-2 rounded-lg sm:rounded-md ${activePaymentMethod === method ? 'bg-emerald-600 hover:bg-emerald-700 shadow-sm' : 'text-slate-600 border-slate-200'}`}
+                                    >
+                                        {method}
+                                    </Button>
+                                ))}
+                            </div>
                         </div>
                     </div>
                 </div>
