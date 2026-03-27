@@ -186,10 +186,15 @@ export default function KitchenReceiptModal({
 
                 const bytes = buildKitchenReceiptBytes(items, orderType, token, prep, hotelName, hotelAddress, printerPaperSize);
 
-                const CHUNK_SIZE = 512;
+                // Mobile/tablet BLE has ~20 byte MTU; large chunks get silently dropped
+                const CHUNK_SIZE = 20;
                 for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
                     const chunk = bytes.slice(i, i + CHUNK_SIZE);
                     await characteristic?.writeValue(chunk);
+                    // Small delay to prevent buffer overflow on mobile devices
+                    if (i + CHUNK_SIZE < bytes.length) {
+                        await new Promise(r => setTimeout(r, 50));
+                    }
                 }
                 // Keep connection alive — do NOT disconnect
             } else {
