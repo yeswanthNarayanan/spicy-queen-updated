@@ -44,27 +44,39 @@ export function buildKitchenReceiptBytes(
     const date = new Date().toLocaleString();
     const prep = preparedItems || {};
     const is80mm = printerPaperSize === '80mm';
-    const hr = is80mm ? '-'.repeat(48) + '\n' : '-'.repeat(32) + '\n';
+    const cols = is80mm ? 48 : 32;
+    const hr = '-'.repeat(cols) + '\n';
+
+    // Helper: pad/truncate a line to fit columns
+    const padLine = (left: string, right: string) => {
+        const space = cols - left.length - right.length;
+        return left + ' '.repeat(Math.max(1, space)) + right + '\n';
+    };
 
     // Reset printer
     commands.push(ESC, 0x40);
 
-    // Header
+    // ── Header: KOT title (double height only, NOT double width) ──
     commands.push(ESC, 0x61, 0x01); // center
     commands.push(ESC, 0x45, 0x01); // bold
-    commands.push(GS, 0x21, 0x11); // double width + height
-    commands.push(...textToBytes('** KOT **\n\n'));
-    commands.push(GS, 0x21, 0x00);
-    commands.push(ESC, 0x45, 0x00);
+    commands.push(GS, 0x21, 0x01); // double height only
+    commands.push(...textToBytes('** KOT **\n'));
+    commands.push(GS, 0x21, 0x00); // normal size
+    commands.push(ESC, 0x45, 0x00); // bold off
 
-    commands.push(...textToBytes(`${orderType.toUpperCase()} ${token ? `TOKEN: ${token}` : ''}\n`));
+    // Order type + date (bold + double height for order type, normal for date)
+    commands.push(ESC, 0x45, 0x01); // bold
+    commands.push(GS, 0x21, 0x01); // double height
+    commands.push(...textToBytes(`${orderType.toUpperCase()}${token ? ` | TOKEN: ${token}` : ''}\n`));
+    commands.push(GS, 0x21, 0x00); // normal size
+    commands.push(ESC, 0x45, 0x00); // bold off
     commands.push(...textToBytes(`${date}\n`));
     commands.push(...textToBytes(hr));
 
     // Left align for items
     commands.push(ESC, 0x61, 0x00);
 
-    // Split items using preparedItems (same as KDS)
+    // Split items using preparedItems
     const newItems: { name: string; qty: number }[] = [];
     const servedItems: { name: string; qty: number }[] = [];
 
@@ -75,39 +87,51 @@ export function buildKitchenReceiptBytes(
         if (prepQty > 0) servedItems.push({ name: item.name, qty: prepQty });
     });
 
-    // ── NEW ITEMS (top of bill, big & bold) ──
+    // ── NEW ITEMS (bold, normal size) ──
     if (newItems.length > 0) {
-        commands.push(ESC, 0x61, 0x01); // Center
-        commands.push(GS, 0x21, 0x01); // Double height
-        commands.push(...textToBytes('=== NEW ITEMS TO COOK ===\n\n'));
-        commands.push(GS, 0x21, 0x00);
-        commands.push(ESC, 0x61, 0x00); // Left
+        commands.push(ESC, 0x61, 0x01); // center
+        commands.push(ESC, 0x45, 0x01); // bold
+        commands.push(...textToBytes('=== NEW ITEMS ===\n'));
+        commands.push(ESC, 0x45, 0x00); // bold off
+        commands.push(ESC, 0x61, 0x00); // left
 
+        // Column header
+        commands.push(...textToBytes(padLine('QTY  ITEM', '')));
+        commands.push(...textToBytes(hr));
+
+        // Each item: bold, normal size
         newItems.forEach(row => {
-            commands.push(ESC, 0x45, 0x01); // Bold
-            commands.push(GS, 0x21, 0x11); // Double W+H
-            commands.push(...textToBytes(`QTY: ${row.qty}  ${row.name.toUpperCase()}\n`));
-            commands.push(GS, 0x21, 0x00);
-            commands.push(ESC, 0x45, 0x00);
-            commands.push(...textToBytes('\n'));
+            commands.push(ESC, 0x45, 0x01); // bold
+            const qtyStr = `${row.qty}x`;
+            const nameStr = row.name.toUpperCase();
+            // Truncate name if needed to fit one line
+            const maxNameLen = cols - qtyStr.length - 3;
+            const truncName = nameStr.length > maxNameLen ? nameStr.substring(0, maxNameLen) : nameStr;
+            commands.push(...textToBytes(`${qtyStr}   ${truncName}\n`));
+            commands.push(ESC, 0x45, 0x00); // bold off
         });
+
+        commands.push(...textToBytes('\n'));
     }
 
-    // ── ALREADY SERVED (bottom, small) ──
+    // ── ALREADY SERVED (normal, smaller feel) ──
     if (servedItems.length > 0) {
-        commands.push(ESC, 0x61, 0x01); // Center
         commands.push(...textToBytes(hr));
-        commands.push(...textToBytes('ALREADY SERVED (DO NOT COOK)\n'));
+        commands.push(ESC, 0x61, 0x01); // center
+        commands.push(...textToBytes('ALREADY SERVED\n'));
+        commands.push(ESC, 0x61, 0x00); // left
         commands.push(...textToBytes(hr));
-        commands.push(ESC, 0x61, 0x00); // Left
 
         servedItems.forEach(row => {
-            commands.push(...textToBytes(`[X] QTY: ${row.qty}  ${row.name.toUpperCase()}\n`));
+            const line = `[X] ${row.qty}x  ${row.name.toUpperCase()}`;
+            const truncLine = line.length > cols ? line.substring(0, cols) : line;
+            commands.push(...textToBytes(truncLine + '\n'));
         });
         commands.push(...textToBytes('\n'));
     }
 
-    commands.push(...textToBytes(hr + '\n\n\n\n'));
+    // Footer
+    commands.push(...textToBytes(hr + '\n\n\n'));
 
     // Cut paper
     commands.push(GS, 0x56, 0x00);
