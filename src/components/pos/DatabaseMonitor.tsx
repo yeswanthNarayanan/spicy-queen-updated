@@ -116,7 +116,7 @@ export default function DatabaseMonitor() {
     };
 
     const handleWipeDatabase = async () => {
-        if (confirmText !== 'CONFIRM') return;
+        if (confirmText.trim().toUpperCase() !== 'CONFIRM') return;
         
         setIsWiping(true);
         try {
@@ -210,7 +210,7 @@ export default function DatabaseMonitor() {
                                     <Button 
                                         variant="default"
                                         className="w-full bg-red-600 hover:bg-red-700 text-white font-bold"
-                                        disabled={confirmText !== 'CONFIRM' || isWiping || isExporting}
+                                        disabled={confirmText.trim().toUpperCase() !== 'CONFIRM' || isWiping || isExporting}
                                         onClick={handleWipeDatabase}
                                     >
                                         <Trash2 className="w-4 h-4 mr-2" />

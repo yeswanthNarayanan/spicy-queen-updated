@@ -72,7 +72,7 @@ export default function AdminView() {
     };
 
     const handleWipe = async () => {
-        if (confirmText !== 'CONFIRM') return;
+        if (confirmText.trim().toUpperCase() !== 'CONFIRM') return;
         setIsWiping(true);
         try {
             const { error } = await supabase.rpc('reset_business_data');
@@ -157,7 +157,7 @@ export default function AdminView() {
                             ) : (
                                 <div className="space-y-3 py-2">
                                     <input type="text" placeholder='Type CONFIRM to proceed' className="w-full border border-red-200 rounded-md px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-red-500/20" value={confirmText} onChange={(e) => setConfirmText(e.target.value)} disabled={isWiping} />
-                                    <Button className="w-full bg-red-600 hover:bg-red-700 text-white font-bold" disabled={confirmText !== 'CONFIRM' || isWiping} onClick={handleWipe}>
+                                    <Button className="w-full bg-red-600 hover:bg-red-700 text-white font-bold" disabled={confirmText.trim().toUpperCase() !== 'CONFIRM' || isWiping} onClick={handleWipe}>
                                         <Trash2 className="w-4 h-4 mr-2" /> {isWiping ? 'Wiping...' : 'Permanently Delete All Orders'}
                                     </Button>
                                 </div>
