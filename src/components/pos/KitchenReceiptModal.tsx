@@ -59,14 +59,14 @@ export function buildKitchenReceiptBytes(
     // ── Header: KOT title (double height only, NOT double width) ──
     commands.push(ESC, 0x61, 0x01); // center
     commands.push(ESC, 0x45, 0x01); // bold
-    commands.push(GS, 0x21, 0x01); // double height only
+    commands.push(GS, 0x21, 0x10); // double height only (bit 4 = height)
     commands.push(...textToBytes('** KOT **\n'));
     commands.push(GS, 0x21, 0x00); // normal size
     commands.push(ESC, 0x45, 0x00); // bold off
 
     // Order type + date (bold + double height for order type, normal for date)
     commands.push(ESC, 0x45, 0x01); // bold
-    commands.push(GS, 0x21, 0x01); // double height
+    commands.push(GS, 0x21, 0x10); // double height only (bit 4 = height)
     commands.push(...textToBytes(`${orderType.toUpperCase()}${token ? ` | TOKEN: ${token}` : ''}\n`));
     commands.push(GS, 0x21, 0x00); // normal size
     commands.push(ESC, 0x45, 0x00); // bold off

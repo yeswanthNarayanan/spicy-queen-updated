@@ -113,15 +113,15 @@ async function buildReceiptBytes(items: OrderItem[], total: number, orderType: s
 
     // Print logo — removed per user request
 
-    // Bold + Double size for header
+    // Bold + Double height for header (NOT double width — would overflow 58mm)
     commands.push(ESC, 0x45, 0x01); // ESC E 1 (bold on)
-    commands.push(GS, 0x21, 0x11); // GS ! 0x11 (double width+height)
+    commands.push(GS, 0x21, 0x10); // GS ! 0x10 (double height only, bit4=height)
     commands.push(...textToBytes(`${hotelName.toUpperCase()}\n`));
-    commands.push(GS, 0x21, 0x01); // Double height only for order type
+    commands.push(GS, 0x21, 0x10); // Double height only for order type
     commands.push(...textToBytes(`** ${orderType.replace('_', ' ').toUpperCase()} **\n`));
 
     if (token) {
-        commands.push(GS, 0x21, 0x22); // scale 2x
+        commands.push(GS, 0x21, 0x10); // double height only
         commands.push(...textToBytes(`TOKEN: ${token}\n`));
     }
 
@@ -158,7 +158,7 @@ async function buildReceiptBytes(items: OrderItem[], total: number, orderType: s
 
     // Total and Payment
     commands.push(...textToBytes(hr));
-    commands.push(GS, 0x21, 0x01); // double height
+    commands.push(GS, 0x21, 0x10); // double height only (bit4=height)
     commands.push(ESC, 0x45, 0x01); // bold on
     const totalLine = `TOTAL: ₹${total.toFixed(2)}`;
     commands.push(ESC, 0x61, 0x02); // right align
