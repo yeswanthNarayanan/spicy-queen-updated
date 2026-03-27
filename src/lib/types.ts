@@ -23,6 +23,14 @@ export interface Order {
   payment_method?: string;
 }
 
+export interface HeldOrder {
+  id: string;
+  items: OrderItem[];
+  orderType: 'takeaway' | 'delivery';
+  paymentMethod: 'cash' | 'split' | 'upi';
+  heldAt: string; // ISO timestamp
+}
+
 // Kitchen ticket as stored in Supabase
 export interface KitchenTicket {
   id: string;            // tableKey or order UUID

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { MenuItem, Order, OrderItem, SyncMutation, KitchenTicket } from '@/lib/types';
+import { MenuItem, Order, OrderItem, SyncMutation, KitchenTicket, HeldOrder } from '@/lib/types';
 import { supabase } from '@/lib/supabase';
 import { idbStorage, migrateLocalStorageToIDB } from '@/lib/idb-storage';
 import { v4 as uuidv4 } from 'uuid';
@@ -162,6 +162,7 @@ interface POSState {
     hotelName: string;
     hotelAddress: string;
     printerPaperSize: '58mm' | '80mm';
+    heldOrders: HeldOrder[];
 
     // Actions
     addMenuItem: (item: Omit<MenuItem, 'id'>) => void;
@@ -184,6 +185,9 @@ interface POSState {
     setHotelName: (name: string) => void;
     setHotelAddress: (address: string) => void;
     setPrinterPaperSize: (size: '58mm' | '80mm') => void;
+    holdCurrentOrder: () => void;
+    restoreHeldOrder: (id: string) => void;
+    removeHeldOrder: (id: string) => void;
 
     // Sync actions
     setOnline: (online: boolean) => void;
@@ -216,6 +220,7 @@ export const usePOSStore = create<POSState>()(
             hotelName: 'SPICY QUEEN',
             hotelAddress: 'kondalampatty About round\nsalem',
             printerPaperSize: '58mm',
+            heldOrders: [],
 
             // ── Menu Item Management ─────────────────────────────────────────
             addMenuItem: (item) => {
@@ -461,11 +466,45 @@ export const usePOSStore = create<POSState>()(
             togglePrinter: () => set((state) => ({ printerEnabled: !state.printerEnabled })),
             toggleKitchenPrinter: () => set((state) => ({ kitchenPrinterEnabled: !state.kitchenPrinterEnabled })),
 
+            holdCurrentOrder: () => {
+                const state = get();
+                if (state.activeBill.length === 0) return;
+                const held: HeldOrder = {
+                    id: uuidv4(),
+                    items: [...state.activeBill],
+                    orderType: state.activeOrderType as 'takeaway' | 'delivery',
+                    paymentMethod: state.activePaymentMethod,
+                    heldAt: new Date().toISOString(),
+                };
+                const tableKey = state.activeOrderType;
+                const newTableBills = { ...state.tableBills };
+                delete newTableBills[tableKey];
+                set({ heldOrders: [...state.heldOrders, held], activeBill: [], tableBills: newTableBills });
+            },
+
+            restoreHeldOrder: (id: string) => {
+                const state = get();
+                const order = state.heldOrders.find(o => o.id === id);
+                if (!order) return;
+                const tableKey = order.orderType;
+                set({
+                    activeBill: [...order.items],
+                    activeOrderType: order.orderType,
+                    activePaymentMethod: order.paymentMethod,
+                    tableBills: { ...state.tableBills, [tableKey]: [...order.items] },
+                    heldOrders: state.heldOrders.filter(o => o.id !== id),
+                });
+            },
+
+            removeHeldOrder: (id: string) => {
+                set((s) => ({ heldOrders: s.heldOrders.filter(o => o.id !== id) }));
+            },
+
             markBillAsSentToKitchen: () => {
                 const state = get();
                 const newBill = state.activeBill.map(item => ({ ...item, sentQuantity: item.quantity }));
                 const tableKey = state.activeOrderType === 'dine_in' ? (state.activeTable || 'dine_in_unselected') : state.activeOrderType;
-                
+
                 const currentStatus = state.kitchenStatuses[tableKey] || { status: 'pending', updatedAt: Date.now() };
 
                 set((s) => ({
@@ -473,17 +512,17 @@ export const usePOSStore = create<POSState>()(
                     tableBills: { ...s.tableBills, [tableKey]: newBill },
                     offlineQueue: [
                         ...s.offlineQueue,
-                        { 
-                            type: 'UPSERT_KITCHEN_TICKET' as const, 
-                            payload: { 
+                        {
+                            type: 'UPSERT_KITCHEN_TICKET' as const,
+                            payload: {
                                 ticket: {
                                     id: tableKey,
                                     items: newBill,
                                     status: currentStatus.status as 'pending' | 'prepared',
                                     prepared_items: (currentStatus as any).preparedItems || {},
                                     updated_at: new Date().toISOString()
-                                } 
-                            } 
+                                }
+                            }
                         }
                     ]
                 }));
@@ -711,6 +750,7 @@ export const usePOSStore = create<POSState>()(
                 hotelName: state.hotelName,
                 hotelAddress: state.hotelAddress,
                 printerPaperSize: state.printerPaperSize,
+                heldOrders: state.heldOrders,
             }),
         }
     )
