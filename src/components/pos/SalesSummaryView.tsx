@@ -74,10 +74,8 @@ export default function SalesSummaryView() {
         return { startDate, endDate };
     }, [dateRange]);
 
-    // ─── Compute summary from a set of orders ────────────────────────────────
     const computeSummary = useCallback((
-        orders: any[],
-        orderItems?: { order_id: string; menu_item_name: string; quantity: number; price_at_time: number }[]
+        orders: any[]
     ) => {
         // Date label
         const { startDate, endDate } = getDateRange();
@@ -130,39 +128,22 @@ export default function SalesSummaryView() {
         const catLookup: Record<string, string> = {};
         menuItems.forEach(mi => { catLookup[mi.name] = mi.category || 'Uncategorized'; });
 
-        // Top Products & Categories
         const productMap: Record<string, { qty: number; rev: number }> = {};
         const catMap: Record<string, number> = {};
 
-        const orderIdSet = new Set(orders.map((o: any) => o.id));
+        orders.forEach(order => {
+            (order.items || []).forEach((item: any) => {
+                const qty = Number(item.quantity) || 0;
+                const price = Number(item.price) || 0;
+                
+                if (!productMap[item.name]) productMap[item.name] = { qty: 0, rev: 0 };
+                productMap[item.name].qty += qty;
+                productMap[item.name].rev += price * qty;
 
-        if (orderItems && orderItems.length > 0) {
-            // Use Supabase order_items — filter to orders in range
-            orderItems
-                .filter(oi => orderIdSet.has(oi.order_id))
-                .forEach(oi => {
-                    if (!productMap[oi.menu_item_name]) productMap[oi.menu_item_name] = { qty: 0, rev: 0 };
-                    productMap[oi.menu_item_name].qty += oi.quantity;
-                    productMap[oi.menu_item_name].rev += Number(oi.price_at_time) * oi.quantity;
-
-                    const cat = catLookup[oi.menu_item_name] || 'Uncategorized';
-                    catMap[cat] = (catMap[cat] || 0) + Number(oi.price_at_time) * oi.quantity;
-                });
-        } else {
-            // Fallback: local completed orders
-            completedOrders
-                .filter(o => orderIdSet.has(o.id))
-                .forEach(order => {
-                    (order.items || []).forEach(item => {
-                        if (!productMap[item.name]) productMap[item.name] = { qty: 0, rev: 0 };
-                        productMap[item.name].qty += item.quantity;
-                        productMap[item.name].rev += item.price * item.quantity;
-
-                        const cat = catLookup[item.name] || 'Uncategorized';
-                        catMap[cat] = (catMap[cat] || 0) + item.price * item.quantity;
-                    });
-                });
-        }
+                const cat = catLookup[item.name] || 'Uncategorized';
+                catMap[cat] = (catMap[cat] || 0) + price * qty;
+            });
+        });
 
         setTopProducts(
             Object.entries(productMap)
@@ -182,18 +163,21 @@ export default function SalesSummaryView() {
         try {
             if (isOnline) {
                 const { startDate, endDate } = getDateRange();
-                let query = supabase.from('orders').select('id, total, created_at, order_type, payment_method');
+                let query = supabase.from('orders').select(`
+                    id, 
+                    total, 
+                    created_at, 
+                    order_type, 
+                    payment_method,
+                    items:order_items(name:menu_item_name, quantity, price:price_at_time)
+                `);
                 if (dateRange !== 'all') {
                     query = query.gte('created_at', startDate.toISOString()).lte('created_at', endDate.toISOString());
                 }
                 const { data: ordersData, error: ordersError } = await query;
                 if (ordersError) throw ordersError;
 
-                const { data: itemsData } = await supabase
-                    .from('order_items')
-                    .select('order_id, menu_item_name, quantity, price_at_time');
-
-                computeSummary(ordersData || [], itemsData || undefined);
+                computeSummary(ordersData || []);
             } else {
                 // Offline: use local data
                 const { startDate, endDate } = getDateRange();

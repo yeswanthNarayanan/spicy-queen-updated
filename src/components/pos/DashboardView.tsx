@@ -21,6 +21,7 @@ type DateRange = 'today' | 'custom' | 'week' | 'month' | 'year' | 'all';
 export default function DashboardView() {
     const completedOrders = usePOSStore(state => state.completedOrders);
     const isOnline = usePOSStore(state => state.isOnline);
+    const menuItems = usePOSStore(state => state.menuItems);
 
     const [totalSales, setTotalSales] = useState(0);
     const [ordersCount, setOrdersCount] = useState(0);
@@ -67,7 +68,7 @@ export default function DashboardView() {
     }, [dateRange, customDate]);
 
     // ─── Helper: apply stats from a list of orders ───────────────────────────
-    const applyStats = useCallback((orders: any[], itemsList?: { order_id: string; menu_item_name: string; quantity: number }[]) => {
+    const applyStats = useCallback((orders: any[]) => {
         const total = orders.reduce((sum: number, o: any) => sum + Number(o.total), 0);
         setTotalSales(total);
         setOrdersCount(orders.length);
@@ -79,16 +80,8 @@ export default function DashboardView() {
             (a, b) => new Date(b.created_at || b.timestamp).getTime() - new Date(a.created_at || a.timestamp).getTime()
         );
         setRecentOrders(sortedOrders.slice(0, 8).map(o => {
-            let orderItems: any[] = [];
-            if (itemsList && itemsList.length > 0) {
-                orderItems = itemsList.filter(item => item.order_id === o.id).map(item => ({
-                    name: item.menu_item_name,
-                    quantity: item.quantity
-                }));
-            } else {
-                orderItems = o.items || [];
-            }
-
+            const orderItems = o.items || [];
+            
             return {
                 id: (o.id || '').slice(0, 8) + '...',
                 fullId: o.id,
@@ -160,36 +153,24 @@ export default function DashboardView() {
             );
         }
 
-        // Item stats — use Supabase order_items if provided, otherwise use local items
-        if (itemsList && itemsList.length > 0) {
-            const counts: Record<string, number> = {};
-            let itemsCount = 0;
-            const validOrderIds = new Set(orders.map(o => o.id));
+        // Item stats (Keep local calculation for Most Sold and Total Items on dashboard)
+        let itemsCount = 0;
+        const counts: Record<string, number> = {};
 
-            itemsList.forEach(oi => {
-                if (validOrderIds.has(oi.order_id)) {
-                    counts[oi.menu_item_name] = (counts[oi.menu_item_name] || 0) + oi.quantity;
-                    itemsCount += oi.quantity;
-                }
+        orders.forEach((order: any) => {
+            (order.items || []).forEach((item: any) => {
+                const qty = Number(item.quantity) || 0;
+                counts[item.name] = (counts[item.name] || 0) + qty;
+                itemsCount += qty;
             });
-            const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-            setMostSoldItem(sorted.length > 0 ? sorted[0][0] : 'N/A');
-            setTotalItemsSold(itemsCount);
-        } else {
-            // Fallback: local items
-            const counts: Record<string, number> = {};
-            let itemsCount = 0;
-            orders.forEach((order: any) => {
-                (order.items || []).forEach((item: any) => {
-                    counts[item.name] = (counts[item.name] || 0) + item.quantity;
-                    itemsCount += item.quantity;
-                });
-            });
-            const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-            setMostSoldItem(sorted.length > 0 ? sorted[0][0] : 'N/A');
-            setTotalItemsSold(itemsCount);
-        }
-    }, [dateRange]);
+        });
+
+        const sortedProducts = Object.entries(counts)
+            .sort((a, b) => b[1] - a[1]);
+
+        setMostSoldItem(sortedProducts.length > 0 ? sortedProducts[0][0] : 'N/A');
+        setTotalItemsSold(itemsCount);
+    }, [dateRange, menuItems]);
 
     // ─── ONLINE: Fetch directly from Supabase ────────────────────────────────
     const fetchFromSupabase = useCallback(async () => {
@@ -197,23 +178,29 @@ export default function DashboardView() {
         try {
             const { startDate, endDate } = getDateRange();
 
-            // Fetch orders
-            let query = supabase.from('orders').select('id, total, created_at, order_type, payment_method');
+            // Fetch orders natively joining order_items to bypass query length limitations
+            let query = supabase.from('orders').select(`
+                id, 
+                total, 
+                created_at, 
+                order_type, 
+                payment_method,
+                items:order_items(name:menu_item_name, quantity, price:price_at_time)
+            `);
             if (dateRange !== 'all') {
                 query = query.gte('created_at', startDate.toISOString()).lte('created_at', endDate.toISOString());
             }
             const { data: ordersData, error: ordersError } = await query;
             if (ordersError) throw ordersError;
 
-            // Fetch order items for item stats
-            const { data: orderItemsData, error: orderItemsError } = await supabase
-                .from('order_items')
-                .select('order_id, menu_item_name, quantity');
+            console.log('[Dashboard DEBUG] isOnline:', true, 'Orders fetched:', ordersData?.length);
+            if (ordersData && ordersData.length > 0) {
+                console.log('[Dashboard DEBUG] First order items:', JSON.stringify(ordersData[0].items));
+                const totalItems = ordersData.reduce((sum: number, o: any) => sum + (o.items?.length || 0), 0);
+                console.log('[Dashboard DEBUG] Total items across all orders:', totalItems);
+            }
 
-            applyStats(
-                ordersData || [],
-                !orderItemsError ? (orderItemsData || []) : undefined
-            );
+            applyStats(ordersData || []);
         } catch (err) {
             console.error('[Dashboard] Supabase fetch failed, falling back to local:', err);
             // Fallback to local on error
@@ -523,7 +510,7 @@ export default function DashboardView() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
+                
             </div>
 
             {/* Order Details Modal */}
