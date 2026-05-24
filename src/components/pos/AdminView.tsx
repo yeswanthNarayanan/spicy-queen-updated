@@ -28,6 +28,7 @@ export default function AdminView() {
     const [dbSize, setDbSize] = useState<number | null>(null);
     const [dbLoading, setDbLoading] = useState(false);
     const [dbError, setDbError] = useState<string | null>(null);
+    const [isRestricted, setIsRestricted] = useState(false);
     const [isResetOpen, setIsResetOpen] = useState(false);
     const [confirmText, setConfirmText] = useState('');
     const [isWiping, setIsWiping] = useState(false);
@@ -38,7 +39,20 @@ export default function AdminView() {
         if (!isOnline) { setDbError('Offline'); return; }
         setDbLoading(true);
         setDbError(null);
+        setIsRestricted(false);
         try {
+            // First: health check to detect 402 / service restricted
+            const { error: healthErr } = await supabase.from('menu_items').select('id', { count: 'exact', head: true });
+            if (healthErr) {
+                const msg = (healthErr.message || '').toLowerCase();
+                const status = (healthErr as any)?.status || (healthErr as any)?.statusCode || 0;
+                if (status === 402 || msg.includes('restrict') || msg.includes('quota') || msg.includes('exceeded') || msg.includes('egress')) {
+                    setIsRestricted(true);
+                    setDbError('⚠️ Service Restricted — Egress quota exceeded. Wait for billing cycle reset or upgrade plan.');
+                    return;
+                }
+            }
+            // Then: get DB size
             const { data, error } = await supabase.rpc('get_db_size_bytes');
             if (error) { setDbError('RPC not found. Run the SQL script in Supabase.'); return; }
             setDbSize(Number(data));
@@ -50,7 +64,7 @@ export default function AdminView() {
 
     const usedMB = dbSize ? (dbSize / (1024 * 1024)).toFixed(2) : '--';
     const usedPercent = dbSize ? Math.min(100, (dbSize / MAX_BYTES) * 100) : 0;
-    const barColor = usedPercent >= 90 ? 'bg-red-500' : usedPercent >= 70 ? 'bg-amber-500' : 'bg-emerald-500';
+    const barColor = isRestricted ? 'bg-red-500' : usedPercent >= 90 ? 'bg-red-500' : usedPercent >= 70 ? 'bg-amber-500' : 'bg-emerald-500';
 
     const handleExportAll = async () => {
         setIsExporting(true);

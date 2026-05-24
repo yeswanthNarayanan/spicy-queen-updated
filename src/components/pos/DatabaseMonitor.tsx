@@ -1,15 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { usePOSStore } from '@/store/pos-store';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { AlertTriangle, Download, Trash2, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, Download, Trash2, CheckCircle2, ShieldAlert, Wifi } from 'lucide-react';
 
 // 500MB Limit -> 90% is 450MB
 const MAX_BYTES = 500 * 1024 * 1024;
 const WARNING_THRESHOLD_BYTES = 450 * 1024 * 1024;
+
+type WarningType = 'storage' | 'restricted' | null;
 
 export default function DatabaseMonitor() {
     const isOnline = usePOSStore(state => state.isOnline);
@@ -21,23 +23,67 @@ export default function DatabaseMonitor() {
     const [isWiping, setIsWiping] = useState(false);
     const [confirmText, setConfirmText] = useState('');
     const [wipeSuccess, setWipeSuccess] = useState(false);
+    const [warningType, setWarningType] = useState<WarningType>(null);
+    const hasShownRestricted = useRef(false);
 
+    // ─── Health Check: Detect 402 (service restricted / egress exceeded) ─────
+    const checkServiceHealth = useCallback(async (): Promise<boolean> => {
+        try {
+            // Make a minimal query to detect if Supabase is returning 402
+            const { error } = await supabase.from('menu_items').select('id', { count: 'exact', head: true });
+
+            if (error) {
+                const errorMsg = (error.message || '').toLowerCase();
+                const errorCode = (error as any)?.code || '';
+                const errorStatus = (error as any)?.status || (error as any)?.statusCode || 0;
+
+                // Supabase returns 402 or specific messages when service is restricted
+                if (
+                    errorStatus === 402 ||
+                    errorCode === '402' ||
+                    errorMsg.includes('service is restricted') ||
+                    errorMsg.includes('quota') ||
+                    errorMsg.includes('exceeded') ||
+                    errorMsg.includes('fair use') ||
+                    errorMsg.includes('egress')
+                ) {
+                    return false; // Service restricted
+                }
+            }
+            return true; // Service healthy
+        } catch {
+            return true; // Network error, not a restriction issue
+        }
+    }, []);
+
+    // ─── Combined Check: Service health + DB size ────────────────────────────
     useEffect(() => {
         if (!isOnline) return;
 
-        const checkDbSize = async () => {
+        const runChecks = async () => {
+            // 1. Check if service is restricted (402 / egress exceeded)
+            const isHealthy = await checkServiceHealth();
+
+            if (!isHealthy) {
+                setWarningType('restricted');
+                if (!hasShownRestricted.current) {
+                    setIsOpen(true);
+                    hasShownRestricted.current = true;
+                }
+                return; // No point checking DB size if service is down
+            }
+
+            // 2. Check database storage size
             try {
                 const { data, error } = await supabase.rpc('get_db_size_bytes');
-                if (error) {
-                    console.error('Failed to get database size. RPC might be missing:', error);
-                    return;
-                }
-                
+                if (error) return; // RPC missing — silently skip
+
                 if (data !== null) {
                     const size = Number(data);
                     setDbSize(size);
-                    
+
                     if (size >= WARNING_THRESHOLD_BYTES) {
+                        setWarningType('storage');
                         const hasSeenWarning = sessionStorage.getItem('db_warning_seen');
                         if (!hasSeenWarning) {
                             setIsOpen(true);
@@ -45,14 +91,42 @@ export default function DatabaseMonitor() {
                         }
                     }
                 }
-            } catch (err) {
-                console.error('DB Size Check Error:', err);
+            } catch {
+                // Silently skip
             }
         };
 
-        checkDbSize();
-        const interval = setInterval(checkDbSize, 30 * 60 * 1000);
+        runChecks();
+        // Check every 5 minutes instead of 30 so we catch issues faster
+        const interval = setInterval(runChecks, 5 * 60 * 1000);
         return () => clearInterval(interval);
+    }, [isOnline, checkServiceHealth]);
+
+    // ─── Also detect 402 on every Supabase request via response intercepting ─
+    useEffect(() => {
+        if (!isOnline) return;
+
+        // Listen for fetch responses that return 402
+        const originalFetch = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await originalFetch(...args);
+
+            // Check if this is a Supabase request that returned 402
+            const url = typeof args[0] === 'string' ? args[0] : (args[0] as Request)?.url || '';
+            if (url.includes('supabase') && response.status === 402) {
+                setWarningType('restricted');
+                if (!hasShownRestricted.current) {
+                    setIsOpen(true);
+                    hasShownRestricted.current = true;
+                }
+            }
+
+            return response;
+        };
+
+        return () => {
+            window.fetch = originalFetch;
+        };
     }, [isOnline]);
 
     const handleExportAll = async () => {
@@ -151,20 +225,46 @@ export default function DatabaseMonitor() {
             <DialogContent className="max-w-md w-[95vw] border-red-200 shadow-xl shadow-red-500/10">
                 <DialogHeader>
                     <DialogTitle className="flex items-center text-red-600">
-                        <AlertTriangle className="w-5 h-5 mr-2" />
-                        Database Capacity Warning
+                        {warningType === 'restricted' ? (
+                            <>
+                                <ShieldAlert className="w-5 h-5 mr-2" />
+                                🚨 Supabase Service Restricted!
+                            </>
+                        ) : (
+                            <>
+                                <AlertTriangle className="w-5 h-5 mr-2" />
+                                Database Capacity Warning
+                            </>
+                        )}
                     </DialogTitle>
                     <DialogDescription className="text-slate-600">
-                        Your Supabase free tier database is reaching its maximum limit of 500MB! 
-                        <br/><br/>
-                        <strong>Current Size:</strong> {dbSize ? (dbSize / (1024 * 1024)).toFixed(2) : '--'} MB / 500 MB
-                        <br/>
-                        <span className="block w-full bg-slate-100 h-2 rounded-full mt-2 overflow-hidden">
-                            <span 
-                                className={`block h-full ${dbSize && dbSize >= WARNING_THRESHOLD_BYTES ? 'bg-red-500' : 'bg-amber-500'}`} 
-                                style={{ width: `${Math.min(100, (dbSize || 0) / MAX_BYTES * 100)}%` }} 
-                            />
-                        </span>
+                        {warningType === 'restricted' ? (
+                            <>
+                                <span className="block bg-red-50 border border-red-200 text-red-700 p-3 rounded-lg text-sm font-medium mb-2">
+                                    Your Supabase free tier has exceeded its <strong>Egress (bandwidth) limit</strong>. 
+                                    All API requests are returning <strong>402 errors</strong> and your POS is currently <strong>non-functional online</strong>.
+                                </span>
+                                <span className="block text-xs text-slate-500 space-y-1">
+                                    <span className="block">• <strong>What happened:</strong> Too much data was transferred out of the database this billing cycle (over 5GB limit).</span>
+                                    <span className="block">• <strong>Deleting data won&apos;t help</strong> — egress is cumulative bandwidth, not storage.</span>
+                                    <span className="block">• <strong>Fix options:</strong> Wait for the billing cycle to reset (check your Supabase dashboard), or upgrade your plan.</span>
+                                    <span className="block mt-2 font-medium text-amber-600">⏳ Your app will continue working offline via IndexedDB until service resumes.</span>
+                                </span>
+                            </>
+                        ) : (
+                            <>
+                                Your Supabase free tier database is reaching its maximum limit of 500MB! 
+                                <br/><br/>
+                                <strong>Current Size:</strong> {dbSize ? (dbSize / (1024 * 1024)).toFixed(2) : '--'} MB / 500 MB
+                                <br/>
+                                <span className="block w-full bg-slate-100 h-2 rounded-full mt-2 overflow-hidden">
+                                    <span 
+                                        className={`block h-full ${dbSize && dbSize >= WARNING_THRESHOLD_BYTES ? 'bg-red-500' : 'bg-amber-500'}`} 
+                                        style={{ width: `${Math.min(100, (dbSize || 0) / MAX_BYTES * 100)}%` }} 
+                                    />
+                                </span>
+                            </>
+                        )}
                     </DialogDescription>
                 </DialogHeader>
 
@@ -174,6 +274,21 @@ export default function DatabaseMonitor() {
                             <CheckCircle2 className="w-8 h-8 mb-2" />
                             <p className="font-bold">Database Wiped Successfully!</p>
                             <p className="text-xs mt-1">Starting fresh...</p>
+                        </div>
+                    ) : warningType === 'restricted' ? (
+                        <div className="space-y-3">
+                            <a
+                                href="https://supabase.com/dashboard"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="block w-full text-center bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 px-4 rounded-md text-sm transition-colors"
+                            >
+                                <Wifi className="w-4 h-4 mr-2 inline" />
+                                Open Supabase Dashboard
+                            </a>
+                            <p className="text-[10px] text-slate-500 text-center">
+                                Check your Usage page to see when the billing cycle resets, or upgrade your plan.
+                            </p>
                         </div>
                     ) : (
                         <>
