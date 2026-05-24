@@ -194,12 +194,18 @@ export default function DatabaseMonitor() {
         
         setIsWiping(true);
         try {
-            const { error } = await supabase.rpc('reset_business_data');
+            // Try RPC first (server-side function)
+            const { error: rpcError } = await supabase.rpc('reset_business_data');
             
-            if (error) {
-                console.error('Wipe failed:', error);
-                alert('Failed to wipe database: ' + error.message);
-                return;
+            if (rpcError) {
+                // Fallback: direct deletes with a filter (PostgREST requires a WHERE clause)
+                console.warn('RPC failed, falling back to direct deletes:', rpcError.message);
+                const { error: e1 } = await supabase.from('order_items').delete().neq('id', 0);
+                if (e1) { alert('Failed to wipe order_items: ' + e1.message); return; }
+                const { error: e2 } = await supabase.from('orders').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+                if (e2) { alert('Failed to wipe orders: ' + e2.message); return; }
+                const { error: e3 } = await supabase.from('kitchen_tickets').delete().neq('id', '');
+                if (e3) { alert('Failed to wipe kitchen_tickets: ' + e3.message); return; }
             }
 
             clearCompletedOrders();

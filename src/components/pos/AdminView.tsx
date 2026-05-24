@@ -89,8 +89,18 @@ export default function AdminView() {
         if (confirmText.trim().toUpperCase() !== 'CONFIRM') return;
         setIsWiping(true);
         try {
-            const { error } = await supabase.rpc('reset_business_data');
-            if (error) { alert('Wipe failed: ' + error.message); return; }
+            // Try RPC first (server-side function)
+            const { error: rpcError } = await supabase.rpc('reset_business_data');
+            if (rpcError) {
+                // Fallback: direct deletes with a filter (PostgREST requires a WHERE clause)
+                console.warn('RPC failed, falling back to direct deletes:', rpcError.message);
+                const { error: e1 } = await supabase.from('order_items').delete().neq('id', 0);
+                if (e1) { alert('Wipe failed (order_items): ' + e1.message); return; }
+                const { error: e2 } = await supabase.from('orders').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+                if (e2) { alert('Wipe failed (orders): ' + e2.message); return; }
+                const { error: e3 } = await supabase.from('kitchen_tickets').delete().neq('id', '');
+                if (e3) { alert('Wipe failed (kitchen_tickets): ' + e3.message); return; }
+            }
             clearCompletedOrders(); setWipeSuccess(true); setDbSize(0);
             setTimeout(() => { setIsResetOpen(false); setWipeSuccess(false); setConfirmText(''); }, 3000);
         } catch { alert('Network error during wipe.'); }
