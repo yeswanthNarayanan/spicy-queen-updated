@@ -46,13 +46,13 @@ export function SyncStatus() {
         };
     }, [setOnline, fetchMenu, fetchOrders, fetchKitchenTickets, menuLoaded]);
 
-    // Periodically try to flush the queue every 5 seconds
+    // Periodically try to flush the queue every 15 seconds (safety net)
     useEffect(() => {
         const interval = setInterval(() => {
             if (navigator.onLine && offlineQueue.length > 0) {
                 usePOSStore.getState().flushOfflineQueue();
             }
-        }, 5000);
+        }, 15000);
         return () => clearInterval(interval);
     }, [offlineQueue.length]);
 

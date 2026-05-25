@@ -10,6 +10,19 @@ if (typeof window !== 'undefined') {
     migrateLocalStorageToIDB('pos-storage');
 }
 
+// ─── Debounced Queue Drain Scheduler ─────────────────────────────────────────
+// Instead of flushing the queue immediately on every action (which causes race
+// conditions when billing fast), we debounce. All items accumulate in the queue
+// and are drained together after a short pause.
+let _drainTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleDrain() {
+    if (_drainTimer) clearTimeout(_drainTimer);
+    _drainTimer = setTimeout(() => {
+        usePOSStore.getState().flushOfflineQueue();
+    }, 300);
+}
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 function isDuplicateKeyError(error: unknown): boolean {
     if (error && typeof error === 'object' && 'code' in error) {
@@ -126,6 +139,15 @@ async function processMutation(mutation: SyncMutation): Promise<boolean> {
                 if (error && !isDuplicateKeyError(error)) throw error;
                 return true;
             }
+            case 'DELETE_ORDER': {
+                const { id } = mutation.payload;
+                // order_items cascade-delete via FK, so just delete the order
+                const { error } = await supabase.from('orders').delete().eq('id', id);
+                if (error && !isDuplicateKeyError(error)) throw error;
+                // Also clean up any kitchen ticket for this order
+                await supabase.from('kitchen_tickets').delete().eq('id', id);
+                return true;
+            }
             default:
                 return true;
         }
@@ -188,6 +210,7 @@ interface POSState {
     holdCurrentOrder: () => void;
     restoreHeldOrder: (id: string) => void;
     removeHeldOrder: (id: string) => void;
+    deleteOrder: (id: string) => void;
 
     // Sync actions
     setOnline: (online: boolean) => void;
@@ -232,7 +255,7 @@ export const usePOSStore = create<POSState>()(
                         { type: 'ADD_MENU_ITEM', payload: { item: newItem } },
                     ],
                 }));
-                get().flushOfflineQueue();
+                scheduleDrain();
             },
 
             updateMenuItem: (id, updates) => {
@@ -245,7 +268,7 @@ export const usePOSStore = create<POSState>()(
                         { type: 'UPDATE_MENU_ITEM', payload: { id, updates } },
                     ],
                 }));
-                get().flushOfflineQueue();
+                scheduleDrain();
             },
 
             toggleMenuItemAvailability: (id) => {
@@ -261,7 +284,7 @@ export const usePOSStore = create<POSState>()(
                         { type: 'TOGGLE_AVAILABILITY', payload: { id, is_available: newVal } },
                     ],
                 }));
-                get().flushOfflineQueue();
+                scheduleDrain();
             },
 
             // ── Billing (each action syncs to Supabase via atomic RPCs) ──────
@@ -303,7 +326,8 @@ export const usePOSStore = create<POSState>()(
                         ],
                     };
                 });
-                get().flushOfflineQueue();
+                // No scheduleDrain here — billing actions queue up and
+                // sync on the 30s polling interval for smooth fast billing.
             },
 
             removeFromBill: (id) => {
@@ -326,7 +350,7 @@ export const usePOSStore = create<POSState>()(
                         ],
                     };
                 });
-                get().flushOfflineQueue();
+                // No scheduleDrain — billing queues sync on 30s poll.
             },
 
             updateBillQuantity: (id, quantity) => {
@@ -359,7 +383,7 @@ export const usePOSStore = create<POSState>()(
                         offlineQueue: [...state.offlineQueue, mutation],
                     };
                 });
-                get().flushOfflineQueue();
+                // No scheduleDrain — billing queues sync on 30s poll.
             },
 
             clearBill: () => {
@@ -377,7 +401,7 @@ export const usePOSStore = create<POSState>()(
                         ],
                     };
                 });
-                get().flushOfflineQueue();
+                // No scheduleDrain — billing queues sync on 30s poll.
             },
 
             setOrderType: (type) => set((state) => {
@@ -436,7 +460,7 @@ export const usePOSStore = create<POSState>()(
                         ],
                     };
                 });
-                get().flushOfflineQueue();
+                scheduleDrain();
             },
 
             clearKitchenStatus: (id) => {
@@ -526,7 +550,7 @@ export const usePOSStore = create<POSState>()(
                         }
                     ]
                 }));
-                get().flushOfflineQueue();
+                // No scheduleDrain — KOT sync handled by 30s poll.
             },
 
             completeOrder: (generatedOrderId?: string) => {
@@ -594,7 +618,7 @@ export const usePOSStore = create<POSState>()(
                     ],
                 }));
 
-                get().flushOfflineQueue();
+                scheduleDrain();
             },
 
             // ── Sync ─────────────────────────────────────────────────────────
@@ -693,10 +717,22 @@ export const usePOSStore = create<POSState>()(
                             ? (state.activeTable || 'dine_in_unselected')
                             : state.activeOrderType;
 
+                        // IMPORTANT: Never overwrite activeBill from server data.
+                        // activeBill is local-only — managed by user actions
+                        // (addToBill, completeOrder, setActiveTable, etc.).
+                        // Server data may be stale (queue hasn't flushed yet),
+                        // causing completed orders to reappear in the POS panel
+                        // or items to flicker during fast billing.
+                        const mergedTableBills = { ...newTableBills };
+                        if (state.activeBill.length > 0) {
+                            // Preserve local bill for the active table
+                            mergedTableBills[activeTableKey] = state.activeBill;
+                        }
+
                         set({
                             kitchenStatuses: newKitchenStatuses,
-                            tableBills: newTableBills,
-                            activeBill: newTableBills[activeTableKey] || [],
+                            tableBills: mergedTableBills,
+                            // activeBill is NEVER touched here
                         });
                     }
                 } catch (err) {
@@ -708,26 +744,74 @@ export const usePOSStore = create<POSState>()(
                 set({ completedOrders: [] });
             },
 
+            deleteOrder: (id: string) => {
+                set((s) => {
+                    // Remove from completed orders
+                    const newOrders = s.completedOrders.filter(o => o.id !== id);
+                    // Remove from kitchen statuses & table bills (chef panel)
+                    const newKitchenStatuses = { ...s.kitchenStatuses };
+                    delete newKitchenStatuses[id];
+                    const newTableBills = { ...s.tableBills };
+                    delete newTableBills[id];
+                    return {
+                        completedOrders: newOrders,
+                        kitchenStatuses: newKitchenStatuses,
+                        tableBills: newTableBills,
+                        offlineQueue: [
+                            ...s.offlineQueue,
+                            { type: 'DELETE_ORDER' as const, payload: { id } },
+                            { type: 'DELETE_KITCHEN_TICKET' as const, payload: { id } },
+                        ],
+                    };
+                });
+                scheduleDrain();
+            },
+
             flushOfflineQueue: async () => {
-                const state = get();
-                if (state.isSyncing || state.offlineQueue.length === 0) return;
+                // Guard: skip if already draining, empty, or offline
+                if (get().isSyncing) return;
+                if (get().offlineQueue.length === 0) return;
                 if (!navigator.onLine) return;
 
                 set({ isSyncing: true });
 
-                const remaining: SyncMutation[] = [];
-                for (const mutation of state.offlineQueue) {
-                    const success = await processMutation(mutation);
-                    if (!success) {
-                        remaining.push(mutation);
-                    }
-                }
+                try {
+                    // Keep draining until queue is empty.
+                    // We read the queue fresh each iteration so items added
+                    // during processing are never lost.
+                    while (get().offlineQueue.length > 0) {
+                        // Take a batch of up to 10 from the CURRENT queue
+                        const currentQueue = get().offlineQueue;
+                        const batch = currentQueue.slice(0, 10);
+                        const failed: SyncMutation[] = [];
 
-                set({
-                    offlineQueue: remaining,
-                    isSyncing: false,
-                    lastSyncedAt: remaining.length === 0 ? new Date().toISOString() : state.lastSyncedAt,
-                });
+                        for (const mutation of batch) {
+                            const success = await processMutation(mutation);
+                            if (!success) failed.push(mutation);
+                        }
+
+                        // Atomically remove processed items, prepend failures,
+                        // keep anything new that was appended while we worked.
+                        set((s) => ({
+                            offlineQueue: [
+                                ...failed,
+                                ...s.offlineQueue.slice(batch.length),
+                            ],
+                        }));
+
+                        // If everything in the batch failed, stop to avoid
+                        // infinite loop (they'll retry on next drain cycle).
+                        if (failed.length === batch.length) break;
+                    }
+
+                    set({
+                        lastSyncedAt: get().offlineQueue.length === 0
+                            ? new Date().toISOString()
+                            : get().lastSyncedAt,
+                    });
+                } finally {
+                    set({ isSyncing: false });
+                }
             },
         }),
         {

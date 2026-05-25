@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { usePOSStore } from '@/store/pos-store';
 import { supabase } from '@/lib/supabase';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { TrendingUp, DollarSign, ListOrdered, Award, RefreshCw, Wallet, ShoppingBag, Clock, FileText, PieChart as PieChartIcon } from 'lucide-react';
+import { TrendingUp, DollarSign, ListOrdered, Award, RefreshCw, Wallet, ShoppingBag, Clock, FileText, PieChart as PieChartIcon, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -22,6 +22,7 @@ export default function DashboardView() {
     const completedOrders = usePOSStore(state => state.completedOrders);
     const isOnline = usePOSStore(state => state.isOnline);
     const menuItems = usePOSStore(state => state.menuItems);
+    const deleteOrder = usePOSStore(state => state.deleteOrder);
 
     const [totalSales, setTotalSales] = useState(0);
     const [ordersCount, setOrdersCount] = useState(0);
@@ -36,6 +37,7 @@ export default function DashboardView() {
     const [customDate, setCustomDate] = useState<string>(new Date().toISOString().split('T')[0]);
     const [currentOrdersData, setCurrentOrdersData] = useState<any[]>([]); // To hold data for CSV export
     const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     // Colors for the pie chart
     const COLORS = ['#10b981', '#6366f1', '#f59e0b'];
@@ -550,6 +552,24 @@ export default function DashboardView() {
                                 <span className="font-bold text-slate-600">Total</span>
                                 <span className="text-xl font-bold text-slate-800">₹{selectedOrder.total.toFixed(2)}</span>
                             </div>
+                            <Button
+                                variant="outline"
+                                className="w-full mt-3 h-10 text-sm font-bold border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 rounded-lg"
+                                disabled={isDeleting}
+                                onClick={() => {
+                                    if (!confirm('Delete this order? This cannot be undone.')) return;
+                                    setIsDeleting(true);
+                                    deleteOrder(selectedOrder.fullId);
+                                    setSelectedOrder(null);
+                                    setIsDeleting(false);
+                                    // Refresh dashboard stats
+                                    if (isOnline) fetchFromSupabase();
+                                    else fetchFromLocal();
+                                }}
+                            >
+                                <Trash2 className="w-4 h-4 mr-2" />
+                                {isDeleting ? 'Deleting...' : 'Delete Order'}
+                            </Button>
                         </div>
                     )}
                 </DialogContent>

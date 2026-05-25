@@ -51,4 +51,5 @@ export type SyncMutation =
   | { type: 'UPDATE_TICKET_ITEM_QTY'; payload: { ticketId: string; itemId: string; quantity: number } }
   | { type: 'UPDATE_TICKET_STATUS'; payload: { ticketId: string; status: string; prepared_items: Record<string, number> } }
   | { type: 'UPSERT_KITCHEN_TICKET'; payload: { ticket: KitchenTicket } }
-  | { type: 'DELETE_KITCHEN_TICKET'; payload: { id: string } };
+  | { type: 'DELETE_KITCHEN_TICKET'; payload: { id: string } }
+  | { type: 'DELETE_ORDER'; payload: { id: string } };
